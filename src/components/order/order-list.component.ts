@@ -183,93 +183,44 @@ export class OrderListComponent implements OnInit {
 
   loadOrders(): void {
     this.loading = true;
-    
-    if (this.authService.isCustomer()) {
-      const currentUser = this.authService.getCurrentUser();
-      console.log(localStorage.getItem('role'));
-
-      if (localStorage.getItem('role') === 'Customer') {
-        console.log("Fetching orders for customer ID:", currentUser.customerId);
-        this.orderService.getCustomerOrders(currentUser.customerId).subscribe({
-          next: (response) => {
-            console.log("Customer orders response:", response);
-            console.log("Response type:", typeof response);
-            console.log("Response keys:", Object.keys(response));
-            this.loading = false;
-            if (response.success && response.data) {
-              this.orders = response.data.map((o: any) => ({
-                orderId: o.orderId || o.id || o.order_id,
-                customerId: o.customerId || o.custId || o.customer_id,
-                employeeId: o.employeeId || o.empId || o.employee_id,
-                pizzaId: o.pizzaId || o.pizza_id,
-                orderStatus: o.orderStatus || o.status,
-                totalPrice: o.totalPrice || o.price,
-                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date,
-                deliveryCharge: o.deliveryCharge || o.delivery_charge,
-                branchCode: o.branchCode || o.branch_code
-              }));
-              console.log('Orders loaded:', this.orders);
-            } else if (response.success && response.ord) {
-              this.orders = response.ord.map((o: any) => ({
-                orderId: o.orderId || o.id || o.order_id,
-                customerId: o.customerId || o.custId || o.customer_id,
-                employeeId: o.employeeId || o.empId || o.employee_id,
-                pizzaId: o.pizzaId || o.pizza_id,
-                orderStatus: o.orderStatus || o.status,
-                totalPrice: o.totalPrice || o.price,
-                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date,
-                deliveryCharge: o.deliveryCharge || o.delivery_charge,
-                branchCode: o.branchCode || o.branch_code
-              }));
-              console.log('Orders loaded from ord field:', this.orders);
-            } else if (response.success && response.order && typeof response.order === 'object' && !Array.isArray(response.order)) {
-              // Handle single order object
-              const o = response.order as any;
-              this.orders = [{
-                orderId: o.orderId || o.id || o.order_id,
-                customerId: o.customerId || o.custId || o.customer_id,
-                employeeId: o.employeeId || o.empId || o.employee_id,
-                pizzaId: o.pizzaId || o.pizza_id,
-                orderStatus: o.orderStatus || o.status,
-                totalPrice: o.totalPrice || o.price,
-                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date,
-                deliveryCharge: o.deliveryCharge || o.delivery_charge,
-                branchCode: o.branchCode || o.branch_code
-              }];
-              console.log('Single order loaded:', this.orders);
-            } else {
-              console.log('No data found in response. Response structure:', response);
-            }
-          },
-          error: (error) => {
-            this.loading = false;
-            console.error('Error loading customer orders:', error);
-          }
-        });
-      }
-    } else {
-      this.orderService.getAllOrders().subscribe({
-        next: (response) => {
-          console.log("All orders response:", response);
-          console.log("Response type:", typeof response);
-          console.log("Response keys:", Object.keys(response));
-          this.loading = false;
-          if (response.success && response.data) {
-            this.orders = response.data;
-            console.log('All orders loaded:', this.orders);
-          } else if (response.success && response.ord) {
-            this.orders = response.ord;
-            console.log('All orders loaded from ord field:', this.orders);
-          } else {
-            console.log('No data found in response. Response structure:', response);
-          }
-        },
-        error: (error) => {
-          this.loading = false;
-          console.error('Error loading orders:', error);
+    const user = this.authService.getCurrentUser();
+    this.orderService.getAllOrders().subscribe({
+      next: (response) => {
+        let orders: any[] = [];
+        if (response.success && response.data) {
+          orders = response.data;
+        } else if (response.success && response.ord) {
+          orders = response.ord;
+        } else if (response.success && response.order && typeof response.order === 'object' && !Array.isArray(response.order)) {
+          orders = [response.order];
+        } else if (Array.isArray(response)) {
+          orders = response;
         }
-      });
-    }
+        console.log('[OrderList] All orders fetched:', orders);
+        console.log('[OrderList] Current user:', user);
+        // Filter orders for the current user or employee's branch
+        if (this.authService.isCustomer()) {
+          const filteredOrders = orders.filter(order => order.customerId == user.customerId || order.customerId == user.id);
+          this.orders = filteredOrders;
+        } else if (this.authService.isEmployee()) {
+          const branchCode = (user.branchCode || user.branch_code || '').trim().toUpperCase();
+          const filteredOrders = orders.filter(order => {
+            const orderBranch = (order.branchCode || order.branch_code || '').trim().toUpperCase();
+            // If orderBranch is missing, include the order; otherwise, match branchCode
+            return !orderBranch || orderBranch === branchCode;
+          });
+          this.orders = filteredOrders;
+        } else {
+          this.orders = orders;
+        }
+        this.loading = false;
+      },
+      error: (error) => {
+        this.loading = false;
+        console.error('Error loading orders:', error);
+        this.orders = [];
+      }
+    });
   }
 
   updateOrderStatus(order: Order, event: any): void {
@@ -289,15 +240,19 @@ export class OrderListComponent implements OnInit {
         };
         this.orderService.updateOrderStatus(order.orderId, newStatus, updateData).subscribe({
           next: (response) => {
-            if (response.success) {
+            if (response && typeof response === 'object' && response.success) {
+              // Only update the status, not the whole order object
               order.orderStatus = newStatus;
               if (oldStatus === 'Pending' && newStatus === 'Success') {
                 this.revenueService.updateRevenue(order.orderId, oldStatus, newStatus, order.totalPrice);
                 this.billOrder = { ...order };
                 this.showBillModal = true;
+                this.downloadBillPDF(); // Automatically download the bill PDF
               } else if (oldStatus === 'Success' && newStatus === 'Delivered') {
                 alert('Order marked as Delivered! Status is now locked.');
               }
+            } else {
+              alert('Order update failed: Invalid response from server.');
             }
           },
           error: (error) => {
@@ -314,8 +269,12 @@ export class OrderListComponent implements OnInit {
   }
 
   openBillModal(order: Order): void {
+    console.log('[OrderList] openBillModal called with order:', order);
     this.billOrder = order;
     this.showBillModal = true;
+    setTimeout(() => {
+      console.log('[OrderList] showBillModal:', this.showBillModal, 'billOrder:', this.billOrder);
+    }, 0);
   }
 
   closeBillModal(): void {

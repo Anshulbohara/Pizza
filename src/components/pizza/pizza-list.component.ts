@@ -158,7 +158,7 @@ import { EmployeeService } from '../../services/employee.service';
                 </div>
               </div>
               <div class="d-flex gap-2">
-                <button type="submit" class="btn btn-success">Confirm Order</button>
+                <button type="submit" class="btn btn-success" [disabled]="!isOrderReady">Confirm Order</button>
                 <button type="button" class="btn btn-outline-secondary" (click)="closeOrderPopup()">Cancel</button>
               </div>
             </form>
@@ -681,33 +681,33 @@ export class PizzaListComponent implements OnInit {
   }
 
   loadAvailableBranches(): void {
-    this.orderService.getAllOrders().subscribe({
+    this.employeeService.getAllEmployees().subscribe({
       next: (response) => {
-        let orders: any[] = [];
-        if (response.success && response.data) {
-          orders = response.data;
-        } else if (response.success && response.ord) {
-          orders = response.ord;
+        let employees: any[] = [];
+        if (Array.isArray(response)) {
+          employees = response;
+        } else if (response.success && response.data) {
+          employees = response.data;
+        } else if (response.success && response.employees) {
+          employees = response.employees;
+        } else if (response.success && response.emp) {
+          employees = response.emp;
         }
-        // Group orders by branch
-        const branchOrders = new Map<string, any[]>();
-        orders.forEach(order => {
-          const branchCode = order.branchCode || 'BR001';
-          if (!branchOrders.has(branchCode)) {
-            branchOrders.set(branchCode, []);
-          }
-          branchOrders.get(branchCode)!.push(order);
-        });
-        // Only branches with at least one order
-        this.availableBranches = this.allBranches.filter(branch => (branchOrders.get(branch.branchCode) || []).length > 0);
-        // Fallback: if no branches found, show all branches
-        if (this.availableBranches.length === 0) {
-          this.availableBranches = [...this.allBranches];
-        }
+        console.log('[OrderPizza] Employees fetched:', employees);
+        // Only show branches that have at least one employee
+        const branchCodesWithEmployees = new Set(
+          employees
+            .map((e: any) => (e.branchCode || e.branch_code || '').trim().toUpperCase())
+            .filter((code: string) => code)
+        );
+        console.log('[OrderPizza] Branch codes with employees:', branchCodesWithEmployees);
+        this.availableBranches = this.allBranches.filter(branch =>
+          branchCodesWithEmployees.has(branch.branchCode)
+        );
+        console.log('[OrderPizza] Available branches:', this.availableBranches);
       },
       error: (error) => {
-        // fallback to all branches if error
-        this.availableBranches = [...this.allBranches];
+        this.availableBranches = [];
       }
     });
   }
@@ -823,6 +823,10 @@ export class PizzaListComponent implements OnInit {
     return this.getBasePrice() + this.getToppingsPrice() + this.getDeliveryCharge();
   }
 
+  get isOrderReady(): boolean {
+    return !!(this.selectedPizza && this.selectedBranchCode && this.selectedEmployeeId);
+  }
+
   onBranchChange(branchCode: string): void {
     this.selectedBranchCode = branchCode;
     // For customers, fetch employees for the selected branch
@@ -830,8 +834,14 @@ export class PizzaListComponent implements OnInit {
       this.employeeService.getAllEmployees().subscribe({
         next: (response) => {
           let employees: any[] = [];
-          if (response.success && response.data) {
+          if (Array.isArray(response)) {
+            employees = response;
+          } else if (response.success && response.data) {
             employees = response.data;
+          } else if (response.success && response.employees) {
+            employees = response.employees;
+          } else if (response.success && response.emp) {
+            employees = response.emp;
           }
           console.log('[PizzaList] All employees fetched:', employees);
           const branchEmployees = employees.filter(emp =>
@@ -876,21 +886,17 @@ export class PizzaListComponent implements OnInit {
   }
 
   confirmOrder(): void {
-    if (!this.selectedPizza) return;
-    if (!this.selectedBranchCode) {
-      alert('Please select a branch/location before placing the order.');
-      return;
-    }
-    if (!this.selectedEmployeeId) {
-      this.errorMessage = 'No employees are available for the selected branch. Please choose a different branch or try again later.';
-      setTimeout(() => { this.errorMessage = ''; }, 3000);
+    console.log('selectedPizza:', this.selectedPizza);
+    console.log('selectedBranchCode:', this.selectedBranchCode);
+    console.log('selectedEmployeeId:', this.selectedEmployeeId);
+    if (!this.selectedPizza || !this.selectedBranchCode || !this.selectedEmployeeId) {
+      alert('Please select a pizza, branch, and ensure an employee is assigned before placing the order.');
       return;
     }
     const user = this.authService.getCurrentUser();
     const selectedToppingIds = this.availableToppings.filter(t => t.selected).map(t => t.toppingId);
     let employeeIdToAssign = this.selectedEmployeeId;
-    // Log the employee assignment
-    console.log('[PizzaList] Using employeeId for order:', employeeIdToAssign);
+    // Log the full order payload
     const order = {
       customerId: user.customerId || user.id,
       employeeId: employeeIdToAssign,
@@ -904,10 +910,10 @@ export class PizzaListComponent implements OnInit {
       orderStatus: 'Pending',
       deliveryDateTime: new Date()
     };
-    console.log('Order payload being sent:', order);
+    console.log('[PizzaList] Order payload being sent:', JSON.stringify(order, null, 2));
     this.orderService.createOrder(order as any).subscribe({
       next: (response) => {
-        console.log('Order creation response:', response);
+        console.log('[PizzaList] Order creation response:', JSON.stringify(response, null, 2));
         let orderId = null;
         // Check for orderId in possible response shapes
         if ('order' in response && response.order && typeof response.order === 'object' && 'orderId' in response.order) {
@@ -931,7 +937,7 @@ export class PizzaListComponent implements OnInit {
         }
       },
       error: (error) => {
-        console.error('Order creation error:', error);
+        console.error('[PizzaList] Order creation error:', error);
         alert('Failed to place order.');
         this.closeOrderPopup();
       }

@@ -242,18 +242,22 @@ export class RevenueDashboardComponent implements OnInit {
     this.employeeService.getAllEmployees().subscribe({
       next: (response) => {
         const employees = (response.data || response.employees || response.emp || []);
-        this.allEmployees = employees;
+        console.log('[RevenueDashboard] Employees fetched:', employees);
+        // Only show/count branches that have at least one employee
         const branchCodesWithEmployees = new Set(
           employees
             .map((e: any) => (e.branchCode || e.branch_code || '').trim().toUpperCase())
             .filter((code: string) => code)
         );
+        console.log('[RevenueDashboard] Branch codes with employees:', Array.from(branchCodesWithEmployees));
         this.activeBranches = this.allBranches.filter(branch =>
           branchCodesWithEmployees.has(branch.branchCode)
         );
-        console.log('RevenueDashboardComponent: Employees:', employees);
-        console.log('RevenueDashboardComponent: Branch codes with employees:', branchCodesWithEmployees);
-        console.log('RevenueDashboardComponent: Active branches:', this.activeBranches);
+        console.log('[RevenueDashboard] Active branches:', this.activeBranches);
+      },
+      error: (error) => {
+        this.activeBranches = [];
+        console.error('[RevenueDashboard] Error fetching employees:', error);
       }
     });
   }

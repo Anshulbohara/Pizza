@@ -4,6 +4,7 @@ import { RouterModule } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
 import { OrderService } from '../../services/order.service';
 import { PizzaService } from '../../services/pizza.service';
+import { EmployeeService } from '../../services/employee.service';
 import { UserRole, Order, Pizza, OrderStatus } from '../../models/models';
 
 @Component({
@@ -98,21 +99,10 @@ import { UserRole, Order, Pizza, OrderStatus } from '../../models/models';
               <div class="stat-value">{{ activeBranches }}</div>
             </div>
           </div>
-
-          <div class="stat-card material-card">
-            <div class="stat-icon popular-icon">
-              <i class="icon">⭐</i>
-            </div>
-            <div class="stat-content">
-              <div class="stat-label">
-                <span *ngIf="authService.isCustomer()">Favorite</span>
-                <span *ngIf="!authService.isCustomer()">Popular</span>
-                Pizza
-              </div>
-              <div class="stat-value">{{ popularPizza || 'Margherita' }}</div>
-            </div>
-          </div>
         </div>
+
+        <!-- Branch Statistics Cards for Admins -->
+        <!-- Removed branch-stats-grid section to avoid duplicate branch statistics -->
 
         <!-- Quick Actions and Recent Orders -->
         <div class="dashboard-content">
@@ -243,34 +233,28 @@ import { UserRole, Order, Pizza, OrderStatus } from '../../models/models';
 
           <!-- Branch Statistics (Admin Only) -->
           <div *ngIf="authService.isAdmin()" class="branch-stats-section">
-            <div class="branch-stats-card material-card">
-              <div class="card-header">
-                <h3 class="card-title">
-                  <i class="title-icon">🏢</i>
-                  Branch Statistics
-                </h3>
-              </div>
-              <div class="card-content">
-                <div class="branch-stats-grid">
-                  <div *ngFor="let branch of branchStats" class="branch-stat-item">
-                    <div class="branch-header">
-                      <h4 class="branch-name">{{ branch.branchName }}</h4>
-                      <span class="branch-code">{{ branch.branchCode }}</span>
-                    </div>
-                    <div class="branch-metrics">
-                      <div class="metric">
-                        <span class="metric-label">Orders:</span>
-                        <span class="metric-value">{{ branch.orderCount }}</span>
-                      </div>
-                      <div class="metric">
-                        <span class="metric-label">Revenue:</span>
-                        <span class="metric-value">₹{{ branch.revenue }}</span>
-                      </div>
-                      <div class="metric">
-                        <span class="metric-label">Employees:</span>
-                        <span class="metric-value">{{ branch.employeeCount }}</span>
-                      </div>
-                    </div>
+            <div class="branch-stats-title">
+              <i class="title-icon">🏢</i>
+              Branch Statistics
+            </div>
+            <div class="branch-stats-grid-matrix">
+              <div *ngFor="let branch of branchStats" class="branch-stat-card material-card">
+                <div class="branch-header">
+                  <h4 class="branch-name">{{ branch.branchName }}</h4>
+                  <span class="branch-code">{{ branch.branchCode }}</span>
+                </div>
+                <div class="branch-metrics">
+                  <div class="metric">
+                    <span class="metric-label">Orders:</span>
+                    <span class="metric-value">{{ branch.orderCount }}</span>
+                  </div>
+                  <div class="metric">
+                    <span class="metric-label">Revenue:</span>
+                    <span class="metric-value">₹{{ branch.revenue }}</span>
+                  </div>
+                  <div class="metric">
+                    <span class="metric-label">Employees:</span>
+                    <span class="metric-value">{{ getEmployeeCountForBranch(branch.branchCode) }}</span>
                   </div>
                 </div>
               </div>
@@ -279,6 +263,7 @@ import { UserRole, Order, Pizza, OrderStatus } from '../../models/models';
         </div>
       </div>
     </div>
+    <!-- Revenue dashboard removed -->
   `,
   styles: [`
     .dashboard-container {
@@ -607,72 +592,98 @@ import { UserRole, Order, Pizza, OrderStatus } from '../../models/models';
 
     /* Branch Statistics Styles */
     .branch-stats-section {
-      margin-top: 2rem;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin-top: -0.5 rem;
     }
-
-    .branch-stats-grid {
+    .branch-stats-title {
+      width: 100%;
+      max-width: 900px;
+      margin-bottom: 1.5rem;
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .branch-stats-grid-matrix {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 1.5rem;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1rem;
+      width: 100%;
+      max-width: 900px;
+      margin: 0 auto;
     }
-
-    .branch-stat-item {
-      padding: 1.5rem;
+    .branch-stat-card {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
       border: 1px solid #e0e0e0;
-      border-radius: var(--border-radius);
-      background: #fafafa;
+      padding: 1.1rem 1.3rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+      min-width: 0;
+      transition: box-shadow 0.2s;
     }
-
+    .branch-stat-card:hover {
+      box-shadow: 0 4px 16px rgba(0,0,0,0.10);
+      border-color: #b3b3b3;
+    }
     .branch-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 1rem;
-      padding-bottom: 0.5rem;
-      border-bottom: 1px solid #e0e0e0;
+      margin-bottom: 0.5rem;
     }
-
     .branch-name {
-      font-size: 1.125rem;
+      font-size: 1.1rem;
       font-weight: 600;
-      color: var(--text-primary);
-      margin: 0;
+      color: #222;
     }
-
     .branch-code {
-      font-size: 0.875rem;
-      color: var(--text-secondary);
-      background: #e0e0e0;
-      padding: 0.25rem 0.5rem;
-      border-radius: 4px;
+      background: #f2f2f2;
+      border-radius: 6px;
+      padding: 0.2rem 0.7rem;
+      font-size: 0.9rem;
+      color: #888;
+      font-weight: 500;
     }
-
     .branch-metrics {
       display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
+      justify-content: space-between;
+      gap: 1.5rem;
     }
-
     .metric {
       display: flex;
-      justify-content: space-between;
+      flex-direction: column;
       align-items: center;
+      text-align: center;
     }
-
     .metric-label {
-      font-size: 0.875rem;
-      color: var(--text-secondary);
+      font-size: 0.85rem;
+      color: #888;
+      margin-bottom: 0.2rem;
     }
-
     .metric-value {
-      font-size: 1rem;
+      font-size: 1.1rem;
       font-weight: 600;
-      color: var(--text-primary);
+      color: #222;
     }
-
-    @media (max-width: 768px) {
-      .branch-stats-grid {
+    @media (max-width: 900px) {
+      .branch-stats-grid-matrix {
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      }
+    }
+    @media (max-width: 600px) {
+      .branch-stats-grid-matrix {
         grid-template-columns: 1fr;
+      }
+      .branch-stat-card {
+        padding: 1rem;
       }
     }
   `]
@@ -688,11 +699,13 @@ export class DashboardComponent implements OnInit {
   activeBranches = 0;
   branchStats: any[] = [];
   isLoading = false;
+  employeeList: any[] = []; // Added to store employees for branch stats
 
   constructor(
     public authService: AuthService,
     private orderService: OrderService,
-    private pizzaService: PizzaService
+    private pizzaService: PizzaService,
+    private employeeService: EmployeeService
   ) {
     this.currentUser = this.authService.getCurrentUser();
   }
@@ -905,38 +918,84 @@ export class DashboardComponent implements OnInit {
       employeeCount: 0
     }));
 
-    // Calculate statistics from orders
+    // Fetch all orders and update branch stats
     this.orderService.getAllOrders().subscribe({
-      next: (response) => {
+      next: (orderResponse) => {
         let orders: any[] = [];
-        if (response.success && response.data) {
-          orders = response.data;
-        } else if (response.success && response.ord) {
-          orders = response.ord;
+        if (orderResponse.success && orderResponse.data) {
+          orders = orderResponse.data;
+        } else if (orderResponse.success && orderResponse.ord) {
+          orders = orderResponse.ord;
+        } else if (orderResponse.success && orderResponse.order && typeof orderResponse.order === 'object' && !Array.isArray(orderResponse.order)) {
+          orders = [orderResponse.order];
+        } else if (Array.isArray(orderResponse)) {
+          orders = orderResponse;
         }
-
-        // Group orders by branch
-        const branchOrders = new Map<string, any[]>();
-        orders.forEach(order => {
-          const branchCode = order.branchCode || 'BR001';
-          if (!branchOrders.has(branchCode)) {
-            branchOrders.set(branchCode, []);
-          }
-          branchOrders.get(branchCode)!.push(order);
+        // Only count delivered/success orders for revenue
+        const deliveredOrders = orders.filter(order => {
+          const status = (order.orderStatus || order.status || '').toLowerCase();
+          return status === 'delivered' || status === 'success';
         });
-
-        // Update branch statistics
+        // Update branchStats with orderCount and revenue
         this.branchStats = this.branchStats.map(branch => {
-          const branchOrderList = branchOrders.get(branch.branchCode) || [];
+          const branchOrders = deliveredOrders.filter(order => (order.branchCode || order.branch_code) === branch.branchCode);
           return {
             ...branch,
-            orderCount: branchOrderList.length,
-            revenue: branchOrderList.reduce((sum, order) => sum + (order.totalPrice || 0), 0)
+            orderCount: branchOrders.length,
+            revenue: branchOrders.reduce((sum, order) => sum + (order.totalPrice || order.price || 0), 0)
           };
         });
-
-        this.activeBranches = this.branchStats.filter(b => b.orderCount > 0).length;
+        // Now fetch employees and update employeeCount and activeBranches
+        this.employeeService.getAllEmployees().subscribe({
+          next: (response) => {
+            let employees: any[] = [];
+            if (response.success && response.data) {
+              employees = response.data;
+            } else if (response.success && response.employees) {
+              employees = response.employees;
+            } else if (response.success && response.emp) {
+              employees = response.emp;
+            } else if (Array.isArray(response)) {
+              employees = response;
+            }
+            this.employeeList = employees; // Store employees for use in helpers
+            // Group employees by branch
+            const branchCodesWithEmployees = new Set(
+              employees
+                .map((e: any) => (e.branchCode || e.branch_code || '').trim().toUpperCase())
+                .filter((code: string) => code)
+            );
+            this.activeBranches = this.branchStats.filter(branch =>
+              branchCodesWithEmployees.has(branch.branchCode.toUpperCase())
+            ).length;
+            // Update employeeCount for each branch
+            this.branchStats = this.branchStats.map(branch => ({
+              ...branch,
+              employeeCount: employees.filter((e: any) => (e.branchCode || '').toUpperCase() === branch.branchCode.toUpperCase()).length
+            }));
+          },
+          error: (error) => {
+            console.error('Error loading employees for branch stats:', error);
+            this.activeBranches = 0;
+          }
+        });
+      },
+      error: (error) => {
+        console.error('Error loading orders for branch stats:', error);
       }
     });
   }
-}
+
+  isBranchActive(branch: any): boolean {
+    // Use the same logic as activeBranches calculation
+    if (!this.employeeList) return false;
+    const code = (branch.branchCode || '').toUpperCase();
+    return this.employeeList.some((e: any) => (e.branchCode || '').toUpperCase() === code);
+  }
+
+  getEmployeeCountForBranch(branchCode: string): number {
+    if (!this.employeeList) return 0;
+    const code = (branchCode || '').toUpperCase();
+    return this.employeeList.filter((e: any) => (e.branchCode || '').toUpperCase() === code).length;
+  }
+} 
