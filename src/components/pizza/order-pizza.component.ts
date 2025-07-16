@@ -7,6 +7,7 @@ import { AuthService } from '../../services/auth.service';
 import { Pizza, Topping } from '../../models/models';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { EmployeeService } from '../../services/employee.service';
 
 @Component({
   selector: 'app-order-pizza',
@@ -21,6 +22,9 @@ import { FormsModule } from '@angular/forms';
         <p class="mt-3 text-secondary">Loading pizzas and toppings...</p>
       </div>
       <div *ngIf="!loading">
+        <div *ngIf="orderSuccess" class="alert alert-success" role="alert">
+          Order placed successfully!
+        </div>
         <form (ngSubmit)="orderNow()" #orderForm="ngForm">
           <div class="mb-4">
             <h4>Select Pizza</h4>
@@ -40,7 +44,16 @@ import { FormsModule } from '@angular/forms';
               </label>
             </div>
           </div>
-          <button type="button" class="btn btn-success" (click)="orderNow()" [disabled]="!selectedPizza">Order Now</button>
+          <div class="mb-4">
+            <h4>Select Branch</h4>
+            <select class="form-select" [(ngModel)]="selectedBranchCode" name="branchCode" required>
+              <option value="" disabled selected>Select a branch</option>
+              <option *ngFor="let branch of availableBranches" [value]="branch.branchCode">
+                {{ branch.branchName }} ({{ branch.branchCode }})
+              </option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-success" (click)="orderNow()" [disabled]="!selectedPizza || !selectedBranchCode">Order Now</button>
         </form>
       </div>
     </div>
@@ -52,12 +65,23 @@ export class OrderPizzaComponent implements OnInit {
   selectedPizza: Pizza | null = null;
   selectedToppings: Topping[] = [];
   loading = true;
+  allBranches: { branchCode: string; branchName: string }[] = [
+    { branchCode: 'BR001', branchName: 'Downtown Branch' },
+    { branchCode: 'BR002', branchName: 'Mall Road Branch' },
+    { branchCode: 'BR003', branchName: 'Airport Branch' },
+    { branchCode: 'BR004', branchName: 'University Branch' },
+    { branchCode: 'BR005', branchName: 'Tech Park Branch' }
+  ];
+  availableBranches: { branchCode: string; branchName: string }[] = [];
+  selectedBranchCode: string = '';
+  orderSuccess = false;
 
   constructor(
     private pizzaService: PizzaService,
     private toppingService: ToppingService,
     private orderService: OrderService,
     private authService: AuthService,
+    private employeeService: EmployeeService,
     private router: Router
   ) {}
 
@@ -65,10 +89,23 @@ export class OrderPizzaComponent implements OnInit {
     this.loading = true;
     Promise.all([
       this.pizzaService.getAllPizzas().toPromise(),
-      this.toppingService.getAllToppings().toPromise()
-    ]).then(([pizzaRes, toppingRes]) => {
+      this.toppingService.getAllToppings().toPromise(),
+      this.employeeService.getAllEmployees().toPromise()
+    ]).then(([pizzaRes, toppingRes, employeeRes]) => {
       this.pizzas = (pizzaRes?.data || pizzaRes?.pizza || []);
       this.toppings = (toppingRes?.data || toppingRes?.toppings || toppingRes?.top || []);
+      const employees = (employeeRes?.data || employeeRes?.employees || employeeRes?.emp || []);
+      const branchCodesWithEmployees = new Set(
+        employees
+          .map((e: any) => (e.branchCode || e.branch_code || '').trim().toUpperCase())
+          .filter((code: string) => code)
+      );
+      this.availableBranches = this.allBranches.filter(branch =>
+        branchCodesWithEmployees.has(branch.branchCode)
+      );
+      console.log('OrderPizzaComponent: Employees:', employees);
+      console.log('OrderPizzaComponent: Branch codes with employees:', branchCodesWithEmployees);
+      console.log('OrderPizzaComponent: Available branches:', this.availableBranches);
       this.loading = false;
     });
   }
@@ -83,7 +120,8 @@ export class OrderPizzaComponent implements OnInit {
 
   orderNow(): void {
     console.log('OrderNow called');
-    if (!this.selectedPizza) return;
+    if (!this.selectedPizza || !this.selectedBranchCode) return;
+    this.orderSuccess = true; // Show green message immediately
     const user = this.authService.getCurrentUser();
     const order = {
       customerId: user.customerId || user.id,
@@ -91,19 +129,24 @@ export class OrderPizzaComponent implements OnInit {
       toppings: this.selectedToppings.map(t => t.toppingId),
       totalPrice: this.selectedPizza.smallPrice + this.selectedToppings.reduce((sum, t) => sum + t.smallPrice, 0),
       orderStatus: 'Pending',
-      deliveryDateTime: new Date()
+      deliveryDateTime: new Date(),
+      branchCode: this.selectedBranchCode
     };
     console.log('Placing order:', order);
     this.orderService.createOrder(order as any).subscribe({
       next: (response) => {
         console.log('Order response:', response);
         if (response.success) {
-          this.router.navigate(['/orders']);
+          setTimeout(() => {
+            this.router.navigate(['/orders']);
+          }, 1200); // Wait 1.2s so user sees the green message
         } else {
+          this.orderSuccess = false;
           alert('Order failed: ' + (response.message || 'Unknown error'));
         }
       },
       error: (error) => {
+        this.orderSuccess = false;
         console.error('Order error:', error);
         alert('Failed to place order.');
       }

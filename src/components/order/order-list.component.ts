@@ -3,7 +3,9 @@ import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { OrderService } from '../../services/order.service';
 import { AuthService } from '../../services/auth.service';
+import { RevenueService } from '../../services/revenue.service';
 import { Order, OrderStatus } from '../../models/models';
+import jsPDF from 'jspdf';
 
 @Component({
   selector: 'app-order-list',
@@ -11,6 +13,54 @@ import { Order, OrderStatus } from '../../models/models';
   imports: [CommonModule, RouterModule],
   template: `
     <div class="container py-5">
+      <!-- Bill Modal -->
+      <div class="modal-backdrop" *ngIf="showBillModal" (click)="closeBillModal()"></div>
+      <div class="modal" *ngIf="showBillModal">
+        <div class="modal-content p-4">
+          <h4 class="mb-3">Order Bill</h4>
+          <p><strong>Order #:</strong> {{ billOrder?.orderId }}</p>
+          <p><strong>Customer ID:</strong> {{ billOrder?.customerId }}</p>
+          <p><strong>Pizza ID:</strong> {{ billOrder?.pizzaId }}</p>
+          <p><strong>Status:</strong> {{ billOrder?.orderStatus }}</p>
+          <p><strong>Total:</strong> ₹{{ billOrder?.totalPrice }}</p>
+          <button class="btn btn-success mt-2" (click)="downloadBillPDF()">Download PDF</button>
+          <button class="btn btn-primary mt-3 ms-2" (click)="closeBillModal()">Close</button>
+        </div>
+      </div>
+      <style>
+        .status-update-section {
+          min-width: 150px;
+        }
+        .status-update-section select {
+          font-size: 0.875rem;
+          padding: 0.25rem 0.5rem;
+          border-radius: 4px;
+          border: 1px solid #dee2e6;
+        }
+        .status-update-section select:disabled {
+          background-color: #f8f9fa;
+          opacity: 0.6;
+        }
+        .modal-backdrop {
+          position: fixed;
+          top: 0; left: 0; right: 0; bottom: 0;
+          background: rgba(0,0,0,0.3);
+          z-index: 1050;
+        }
+        .modal {
+          position: fixed;
+          top: 50%;
+          left: 50%;
+          transform: translate(-50%, -50%);
+          background: #fff;
+          border-radius: 12px;
+          box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+          z-index: 1051;
+          min-width: 320px;
+          max-width: 95vw;
+        }
+        .modal-content { max-width: 400px; margin: auto; }
+      </style>
       <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
           <h1 class="h2 fw-bold text-dark">Orders</h1>
@@ -62,13 +112,30 @@ import { Order, OrderStatus } from '../../models/models';
                     <p class="small text-muted mb-0">
                       Customer ID: {{ order.customerId || 'N/A' }}<br>
                       Employee ID: {{ order.employeeId || 'N/A' }}<br>
-                      Pizza ID: {{ order.pizzaId || 'N/A' }}
+                      Pizza ID: {{ order.pizzaId || 'N/A' }}<br>
+                      <span *ngIf="order.branchCode">Branch: {{ order.branchCode }} ({{ getBranchName(order.branchCode) }})</span>
+                      <span *ngIf="order.deliveryCharge">Delivery: ₹{{ order.deliveryCharge }}</span>
                     </p>
                   </div>
                   <div class="d-flex align-items-center gap-3">
-                    <span class="badge rounded-pill px-3 py-2">
+                    <!-- Status Badge -->
+                    <span class="badge rounded-pill px-3 py-2" [class]="getStatusClass(order.orderStatus)">
                       {{ order.orderStatus || 'N/A' }}
                     </span>
+                    <!-- View Bill Button for Success Orders (Customer) -->
+                    <button *ngIf="authService.isCustomer() && order.orderStatus === 'Success'" class="btn btn-outline-success btn-sm" (click)="openBillModal(order)">View Bill</button>
+                    <!-- Status Update Dropdown (Employees Only) -->
+                    <div *ngIf="authService.isEmployee()" class="status-update-section">
+                      <select 
+                        [value]="order.orderStatus" 
+                        (change)="updateOrderStatus(order, $event)"
+                        class="form-select form-select-sm"
+                        [disabled]="isOrderStatusDisabled(order.orderStatus)">
+                        <option value="Pending">Pending</option>
+                        <option value="Success">Success</option>
+                        <option value="Delivered">Delivered</option>
+                      </select>
+                    </div>
                     <span class="h5 fw-bold text-dark mb-0">
                       ₹{{ order.totalPrice || 'N/A' }}
                     </span>
@@ -91,12 +158,16 @@ import { Order, OrderStatus } from '../../models/models';
   `
 })
 export class OrderListComponent implements OnInit {
+  public OrderStatus = OrderStatus;
   orders: Order[] = [];
   loading = true;
   deliveryAddress: string = '';
+  showBillModal = false;
+  billOrder: Order | null = null;
 
   constructor(
     private orderService: OrderService,
+    private revenueService: RevenueService,
     public authService: AuthService
   ) { }
 
@@ -133,7 +204,9 @@ export class OrderListComponent implements OnInit {
                 pizzaId: o.pizzaId || o.pizza_id,
                 orderStatus: o.orderStatus || o.status,
                 totalPrice: o.totalPrice || o.price,
-                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date
+                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date,
+                deliveryCharge: o.deliveryCharge || o.delivery_charge,
+                branchCode: o.branchCode || o.branch_code
               }));
               console.log('Orders loaded:', this.orders);
             } else if (response.success && response.ord) {
@@ -144,7 +217,9 @@ export class OrderListComponent implements OnInit {
                 pizzaId: o.pizzaId || o.pizza_id,
                 orderStatus: o.orderStatus || o.status,
                 totalPrice: o.totalPrice || o.price,
-                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date
+                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date,
+                deliveryCharge: o.deliveryCharge || o.delivery_charge,
+                branchCode: o.branchCode || o.branch_code
               }));
               console.log('Orders loaded from ord field:', this.orders);
             } else if (response.success && response.order && typeof response.order === 'object' && !Array.isArray(response.order)) {
@@ -157,7 +232,9 @@ export class OrderListComponent implements OnInit {
                 pizzaId: o.pizzaId || o.pizza_id,
                 orderStatus: o.orderStatus || o.status,
                 totalPrice: o.totalPrice || o.price,
-                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date
+                deliveryDateTime: o.deliveryDateTime || o.date || o.delivery_date,
+                deliveryCharge: o.deliveryCharge || o.delivery_charge,
+                branchCode: o.branchCode || o.branch_code
               }];
               console.log('Single order loaded:', this.orders);
             } else {
@@ -196,25 +273,80 @@ export class OrderListComponent implements OnInit {
   }
 
   updateOrderStatus(order: Order, event: any): void {
-    const newStatus = event.target.value as OrderStatus;
-    if (order.orderId) {
-      this.orderService.updateOrderStatus(order.orderId, newStatus).subscribe({
-        next: (response) => {
-          if (response.success) {
-            order.orderStatus = newStatus;
+    const newStatus = event.target.value;
+    const oldStatus = order.orderStatus;
+    // Only allow valid transitions
+    if (
+      (oldStatus === 'Pending' && newStatus === 'Success') ||
+      (oldStatus === 'Success' && newStatus === 'Delivered')
+    ) {
+      if (order.orderId) {
+        const updateData = {
+          orderId: order.orderId,
+          orderStatus: newStatus,
+          previousStatus: oldStatus,
+          totalPrice: order.totalPrice
+        };
+        this.orderService.updateOrderStatus(order.orderId, newStatus, updateData).subscribe({
+          next: (response) => {
+            if (response.success) {
+              order.orderStatus = newStatus;
+              if (oldStatus === 'Pending' && newStatus === 'Success') {
+                this.revenueService.updateRevenue(order.orderId, oldStatus, newStatus, order.totalPrice);
+                this.billOrder = { ...order };
+                this.showBillModal = true;
+              } else if (oldStatus === 'Success' && newStatus === 'Delivered') {
+                alert('Order marked as Delivered! Status is now locked.');
+              }
+            }
+          },
+          error: (error) => {
+            event.target.value = order.orderStatus;
+            alert('Failed to update order status. Please try again.');
           }
-        },
-        error: (error) => {
-          console.error('Error updating order status:', error);
-          // Reset the select to original value
-          event.target.value = order.orderStatus;
-        }
-      });
+        });
+      }
+    } else {
+      // Invalid transition, reset select
+      event.target.value = order.orderStatus;
+      alert('Invalid status transition!');
     }
   }
 
-  getStatusClass(status: OrderStatus): string {
-    switch (status) {
+  openBillModal(order: Order): void {
+    this.billOrder = order;
+    this.showBillModal = true;
+  }
+
+  closeBillModal(): void {
+    this.showBillModal = false;
+    this.billOrder = null;
+  }
+
+  downloadBillPDF(): void {
+    if (!this.billOrder) return;
+    const doc = new jsPDF();
+    doc.setFontSize(16);
+    doc.text('Order Bill', 10, 15);
+    doc.setFontSize(12);
+    doc.text(`Order #: ${this.billOrder.orderId}`, 10, 30);
+    doc.text(`Customer ID: ${this.billOrder.customerId}`, 10, 40);
+    doc.text(`Pizza ID: ${this.billOrder.pizzaId}`, 10, 50);
+    doc.text(`Status: ${this.billOrder.orderStatus}`, 10, 60);
+    doc.text(`Total: ₹${this.billOrder.totalPrice}`, 10, 70);
+    doc.save(`order-bill-${this.billOrder.orderId}.pdf`);
+  }
+
+  isRevenueStatusChange(oldStatus: string, newStatus: string): boolean {
+    const oldEnum = this.toOrderStatusEnum(oldStatus);
+    const newEnum = this.toOrderStatusEnum(newStatus);
+    return ((oldEnum as string) !== (OrderStatus.Delivered as string) && (newEnum as string) === (OrderStatus.Delivered as string)) ||
+           ((oldEnum as string) === (OrderStatus.Delivered as string) && (newEnum as string) !== (OrderStatus.Delivered as string));
+  }
+
+  getStatusClass(status: string): string {
+    const statusEnum = this.toOrderStatusEnum(status);
+    switch (statusEnum) {
       case OrderStatus.Pending:
         return 'badge bg-warning text-dark';
       case OrderStatus.Confirmed:
@@ -232,5 +364,27 @@ export class OrderListComponent implements OnInit {
       default:
         return 'badge bg-light text-dark';
     }
+  }
+
+  private toOrderStatusEnum(status: string): OrderStatus {
+    return (Object.values(OrderStatus) as string[]).includes(status)
+      ? (status as OrderStatus)
+      : OrderStatus.Pending;
+  }
+
+  isOrderStatusDisabled(status: string): boolean {
+    return status === 'Delivered';
+  }
+
+  getBranchName(branchCode: string | undefined): string {
+    if (!branchCode) return 'Not Assigned';
+    const branchNames: { [key: string]: string } = {
+      'BR001': 'Downtown Branch',
+      'BR002': 'Mall Road Branch',
+      'BR003': 'Airport Branch',
+      'BR004': 'University Branch',
+      'BR005': 'Tech Park Branch'
+    };
+    return branchNames[branchCode] || `${branchCode} Branch`;
   }
 }

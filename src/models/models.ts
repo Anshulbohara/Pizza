@@ -22,14 +22,17 @@ export interface Employee {
   lastName: string;
   fname?: string;
   lname?: string;
+  userName: string;
+  passWord?: string;
+  password: string;
   email: string;
-  password?: string;
   phoneNumber: string;
   phoneNo?: string;
   position: string;
   hireDate?: Date;
-  salary: number;
   isActive?: boolean;
+  branchCode?: string;
+  branch_code?: string;
 }
 
 export interface Admin {
@@ -76,6 +79,8 @@ export interface Order {
   orderStatus: string;
   totalPrice: number;
   deliveryDateTime: Date | null;
+  deliveryCharge?: number;
+  branchCode?: string;
   // Add other fields as needed from your API
 }
 

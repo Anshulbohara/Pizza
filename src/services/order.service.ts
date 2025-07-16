@@ -31,8 +31,10 @@ export class OrderService {
     return this.apiService.delete<Order>(this.endpoint, id);
   }
 
-  updateOrderStatus(id: number, status: OrderStatus): Observable<ApiResponse<Order>> {
-    return this.apiService.put<Order>(`${this.endpoint}/status`, id, { status });
+  updateOrderStatus(id: number, status: OrderStatus, updateData?: any): Observable<ApiResponse<Order>> {
+    const payload = updateData ? { ...updateData, status } : { status };
+    // Use the correct endpoint for status update
+    return this.apiService.put<Order>('orders', id, payload);
   }
 
   getCustomerOrders(customerId: number): Observable<ApiResponse<Order[]>> {
