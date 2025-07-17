@@ -248,9 +248,9 @@ import { UserRole, Order, Pizza, OrderStatus } from '../../models/models';
                     <span class="metric-label">Orders:</span>
                     <span class="metric-value">{{ branch.orderCount }}</span>
                   </div>
-                  <div class="metric">
+                  <div class="metric" style="margin: 0 24px;">
                     <span class="metric-label">Revenue:</span>
-                    <span class="metric-value">₹{{ branch.revenue }}</span>
+                    <span class="metric-value" style="font-weight: bold; color: #2874A6; font-size: 1.2rem;">₹{{ branch.revenue }}</span>
                   </div>
                   <div class="metric">
                     <span class="metric-label">Employees:</span>
@@ -711,8 +711,7 @@ export class DashboardComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    console.log(localStorage);
-    console.log('Dashboard component initialized');
+    console.log('localStorage:', localStorage);
     this.loadDashboardData();
   }
 
@@ -742,64 +741,30 @@ export class DashboardComponent implements OnInit {
   }
 
   loadCustomerData(): void {
-    const currentUser = this.authService.getCurrentUser();
-    console.log('Loading customer data for user:', currentUser);
-    
-    // Try different possible customer ID fields
-    const customerId = currentUser?.customerId || currentUser?.id;
-    
-    if (customerId) {
-      console.log('Fetching orders for customer ID:', customerId);
-      this.orderService.getCustomerOrders(customerId).subscribe({
-        next: (response) => {
-          console.log('Customer orders response:', response);
-          let orders: Order[] = [];
-          
-          if (response.success && response.data) {
-            orders = response.data;
-          } else if (response.success && response.ord) {
-            orders = response.ord;
-          } else if (response.success && response.order && typeof response.order === 'object' && !Array.isArray(response.order)) {
-            orders = [response.order];
-          } else if (Array.isArray(response)) {
-            orders = response;
-          }
-          
-          // Map orders to ensure proper structure
-          this.recentOrders = orders.map((order: any) => ({
-            orderId: order.orderId || order.id || order.order_id,
-            customerId: order.customerId || order.custId || order.customer_id,
-            employeeId: order.employeeId || order.empId || order.employee_id,
-            pizzaId: order.pizzaId || order.pizza_id,
-            orderStatus: order.orderStatus || order.status,
-            totalPrice: order.totalPrice || order.price || 0,
-            deliveryDateTime: order.deliveryDateTime || order.date || order.delivery_date,
-            deliveryCharge: order.deliveryCharge || order.delivery_charge,
-            branchCode: order.branchCode || order.branch_code
-          }));
-          
-          this.orderCount = this.recentOrders.length;
-          this.totalSpent = this.recentOrders.reduce((sum, order) => sum + (order.totalPrice || 0), 0);
-          
-          console.log('Processed customer orders:', this.recentOrders);
-          console.log('Order count:', this.orderCount);
-          console.log('Total spent:', this.totalSpent);
-          this.isLoading = false;
-        },
-        error: (error) => {
-          console.error('Error loading customer orders:', error);
-          this.recentOrders = [];
-          this.orderCount = 0;
-          this.totalSpent = 0;
-          this.isLoading = false;
+    this.isLoading = true;
+    this.orderService.getAllOrders().subscribe({
+      next: (response) => {
+        let orders: Order[] = [];
+        if (response.success && response.data) {
+          orders = response.data;
+        } else if (response.success && response.ord) {
+          orders = response.ord;
         }
-      });
-    } else {
-      console.error('No customer ID found for user:', currentUser);
-      this.recentOrders = [];
-      this.orderCount = 0;
-      this.totalSpent = 0;
-    }
+        // Only include orders for this customer
+        const user = this.authService.getCurrentUser();
+        const customerOrders = orders.filter(order => order.customerId == user.customerId || order.customerId == user.id);
+        this.orderCount = customerOrders.length;
+        this.totalSpent = customerOrders.filter(o => o.orderStatus === 'Success' || o.orderStatus === 'Delivered').reduce((sum, o) => sum + (o.totalPrice || 0), 0);
+        this.recentOrders = customerOrders.sort((a, b) => (b.deliveryDateTime && a.deliveryDateTime) ? new Date(b.deliveryDateTime).getTime() - new Date(a.deliveryDateTime).getTime() : 0);
+        this.isLoading = false;
+      },
+      error: (error) => {
+        this.isLoading = false;
+        this.orderCount = 0;
+        this.totalSpent = 0;
+        this.recentOrders = [];
+      }
+    });
   }
 
   loadStaffData(): void {
@@ -897,7 +862,6 @@ export class DashboardComponent implements OnInit {
   }
 
   refreshDashboard(): void {
-    console.log('Refreshing dashboard...');
     this.loadDashboardData();
   }
 
@@ -931,35 +895,48 @@ export class DashboardComponent implements OnInit {
         } else if (Array.isArray(orderResponse)) {
           orders = orderResponse;
         }
-        // Only count delivered/success orders for revenue
-        const deliveredOrders = orders.filter(order => {
-          const status = (order.orderStatus || order.status || '').toLowerCase();
-          return status === 'delivered' || status === 'success';
-        });
-        // Update branchStats with orderCount and revenue
-        this.branchStats = this.branchStats.map(branch => {
-          const branchOrders = deliveredOrders.filter(order => (order.branchCode || order.branch_code) === branch.branchCode);
-          return {
-            ...branch,
-            orderCount: branchOrders.length,
-            revenue: branchOrders.reduce((sum, order) => sum + (order.totalPrice || order.price || 0), 0)
-          };
-        });
-        // Now fetch employees and update employeeCount and activeBranches
+        // Fetch employees to map employeeId to branchCode
         this.employeeService.getAllEmployees().subscribe({
-          next: (response) => {
+          next: (empResponse) => {
             let employees: any[] = [];
-            if (response.success && response.data) {
-              employees = response.data;
-            } else if (response.success && response.employees) {
-              employees = response.employees;
-            } else if (response.success && response.emp) {
-              employees = response.emp;
-            } else if (Array.isArray(response)) {
-              employees = response;
+            if (empResponse.success && empResponse.data) {
+              employees = empResponse.data;
+            } else if (empResponse.success && empResponse.employees) {
+              employees = empResponse.employees;
+            } else if (empResponse.success && empResponse.emp) {
+              employees = empResponse.emp;
+            } else if (Array.isArray(empResponse)) {
+              employees = empResponse;
             }
-            this.employeeList = employees; // Store employees for use in helpers
-            // Group employees by branch
+            this.employeeList = employees;
+            // Map orders to branch using branchCode or employeeId
+            this.branchStats = this.branchStats.map(branch => {
+              const branchCode = branch.branchCode.toUpperCase();
+              const branchOrders = orders.filter(order => {
+                let orderBranch = (order.branchCode || order.branch_code || '').trim().toUpperCase();
+                if (!orderBranch && order.employeeId) {
+                  // Find employee and get their branch
+                  const emp = employees.find(e => (e.employeeId || e.id) == order.employeeId);
+                  orderBranch = (emp && (emp.branchCode || emp.branch_code || '')).trim().toUpperCase();
+                }
+                const match = orderBranch === branchCode;
+                if (match) {
+                  console.log(`Order ${order.orderId} matched to branch ${branch.branchName} (${branchCode})`);
+                }
+                return match;
+              });
+              const branchRevenueOrders = branchOrders.filter(order => {
+                const status = (order.orderStatus || order.status || '').toLowerCase();
+                return status === 'delivered' || status === 'success';
+              });
+              console.log(`Branch ${branch.branchName} (${branchCode}) - Orders:`, branchOrders.map(o => o.orderId), 'Revenue Orders:', branchRevenueOrders.map(o => o.orderId));
+              return {
+                ...branch,
+                orderCount: branchOrders.length,
+                revenue: branchRevenueOrders.reduce((sum, order) => sum + (order.totalPrice || order.price || 0), 0)
+              };
+            });
+            // Now fetch employees and update employeeCount and activeBranches (existing logic)
             const branchCodesWithEmployees = new Set(
               employees
                 .map((e: any) => (e.branchCode || e.branch_code || '').trim().toUpperCase())

@@ -13,17 +13,36 @@ import jsPDF from 'jspdf';
   imports: [CommonModule, RouterModule],
   template: `
     <div class="container py-5">
+      <!-- Dashboard Summary -->
+      <div *ngIf="authService.isCustomer()" class="mb-4">
+        <div class="alert alert-info">
+          <strong>Total Orders:</strong> {{ totalOrders }}<br>
+          <strong>Total Spend (Success/Delivered):</strong> ₹{{ totalSpend }}
+        </div>
+      </div>
+      <div *ngIf="authService.isAdmin()" class="mb-4">
+        <div class="alert alert-success">
+          <strong>Total Orders:</strong> {{ totalOrders }}<br>
+          <strong>Total Revenue (Success/Delivered):</strong> ₹{{ totalRevenue }}
+        </div>
+      </div>
       <!-- Bill Modal -->
       <div class="modal-backdrop" *ngIf="showBillModal" (click)="closeBillModal()"></div>
       <div class="modal" *ngIf="showBillModal">
         <div class="modal-content p-4">
+          <h2 class="mb-3 text-center" style="font-weight:bold;">Pizza Ordering System</h2>
+          <hr>
+          <div *ngIf="billOrder">
           <h4 class="mb-3">Order Bill</h4>
-          <p><strong>Order #:</strong> {{ billOrder?.orderId }}</p>
-          <p><strong>Customer ID:</strong> {{ billOrder?.customerId }}</p>
-          <p><strong>Pizza ID:</strong> {{ billOrder?.pizzaId }}</p>
-          <p><strong>Status:</strong> {{ billOrder?.orderStatus }}</p>
-          <p><strong>Total:</strong> ₹{{ billOrder?.totalPrice }}</p>
+            <p><strong>Order #:</strong> {{ billOrder.orderId }}</p>
+            <p><strong>Customer ID:</strong> {{ billOrder.customerId }}</p>
+            <p><strong>Pizza ID:</strong> {{ billOrder.pizzaId }}</p>
+            <p><strong>Status:</strong> {{ billOrder.orderStatus }}</p>
+            <p><strong>Total:</strong> ₹{{ billOrder.totalPrice }}</p>
+            <p><strong>Order Date:</strong> {{ billOrder.deliveryDateTime || 'N/A' }}</p>
+            <p><strong>Delivery Address:</strong> {{ deliveryAddress || 'N/A' }}</p>
           <button class="btn btn-success mt-2" (click)="downloadBillPDF()">Download PDF</button>
+          </div>
           <button class="btn btn-primary mt-3 ms-2" (click)="closeBillModal()">Close</button>
         </div>
       </div>
@@ -164,6 +183,10 @@ export class OrderListComponent implements OnInit {
   deliveryAddress: string = '';
   showBillModal = false;
   billOrder: Order | null = null;
+  // Dashboard summary fields
+  totalOrders: number = 0;
+  totalSpend: number = 0;
+  totalRevenue: number = 0;
 
   constructor(
     private orderService: OrderService,
@@ -178,12 +201,14 @@ export class OrderListComponent implements OnInit {
       const user = JSON.parse(userStr);
       this.deliveryAddress = user.address || '';
     }
+    console.log('[OrderList] ngOnInit called');
     this.loadOrders();
   }
 
   loadOrders(): void {
     this.loading = true;
     const user = this.authService.getCurrentUser();
+    console.log('[OrderList] loadOrders called, user:', user);
     this.orderService.getAllOrders().subscribe({
       next: (response) => {
         let orders: any[] = [];
@@ -202,6 +227,9 @@ export class OrderListComponent implements OnInit {
         if (this.authService.isCustomer()) {
           const filteredOrders = orders.filter(order => order.customerId == user.customerId || order.customerId == user.id);
           this.orders = filteredOrders;
+          // Customer summary
+          this.totalOrders = filteredOrders.length;
+          this.totalSpend = filteredOrders.filter(o => o.orderStatus === 'Success' || o.orderStatus === 'Delivered').reduce((sum, o) => sum + (o.totalPrice || 0), 0);
         } else if (this.authService.isEmployee()) {
           const branchCode = (user.branchCode || user.branch_code || '').trim().toUpperCase();
           const filteredOrders = orders.filter(order => {
@@ -212,8 +240,12 @@ export class OrderListComponent implements OnInit {
           this.orders = filteredOrders;
         } else {
           this.orders = orders;
+          // Admin summary
+          this.totalOrders = orders.length;
+          this.totalRevenue = orders.filter(o => o.orderStatus === 'Success' || o.orderStatus === 'Delivered').reduce((sum, o) => sum + (o.totalPrice || 0), 0);
         }
         this.loading = false;
+        console.log('[OrderList] Orders after filtering:', this.orders);
       },
       error: (error) => {
         this.loading = false;
@@ -226,27 +258,28 @@ export class OrderListComponent implements OnInit {
   updateOrderStatus(order: Order, event: any): void {
     const newStatus = event.target.value;
     const oldStatus = order.orderStatus;
+    console.log('[OrderList] updateOrderStatus called', { order, oldStatus, newStatus });
     // Only allow valid transitions
     if (
       (oldStatus === 'Pending' && newStatus === 'Success') ||
       (oldStatus === 'Success' && newStatus === 'Delivered')
     ) {
       if (order.orderId) {
-        const updateData = {
-          orderId: order.orderId,
-          orderStatus: newStatus,
-          previousStatus: oldStatus,
-          totalPrice: order.totalPrice
-        };
+        // Send the entire order object with updated status to prevent nulls in DB
+        const updateData = { ...order, orderStatus: newStatus, previousStatus: oldStatus };
         this.orderService.updateOrderStatus(order.orderId, newStatus, updateData).subscribe({
           next: (response) => {
+            console.log('[OrderList] updateOrderStatus response:', response);
             if (response && typeof response === 'object' && response.success) {
               // Only update the status, not the whole order object
               order.orderStatus = newStatus;
+              // Defensive: never overwrite the order object with nulls or partial data
+              this.loadOrders(); // Always refresh after update
               if (oldStatus === 'Pending' && newStatus === 'Success') {
                 this.revenueService.updateRevenue(order.orderId, oldStatus, newStatus, order.totalPrice);
                 this.billOrder = { ...order };
                 this.showBillModal = true;
+                console.log('[OrderList] Bill modal should show now:', this.showBillModal, this.billOrder);
                 this.downloadBillPDF(); // Automatically download the bill PDF
               } else if (oldStatus === 'Success' && newStatus === 'Delivered') {
                 alert('Order marked as Delivered! Status is now locked.');
@@ -256,6 +289,7 @@ export class OrderListComponent implements OnInit {
             }
           },
           error: (error) => {
+            console.error('[OrderList] updateOrderStatus error:', error);
             event.target.value = order.orderStatus;
             alert('Failed to update order status. Please try again.');
           }
@@ -270,11 +304,14 @@ export class OrderListComponent implements OnInit {
 
   openBillModal(order: Order): void {
     console.log('[OrderList] openBillModal called with order:', order);
-    this.billOrder = order;
+    // Always set billOrder to a copy of the order to avoid mutation issues
+    this.billOrder = { ...order };
     this.showBillModal = true;
-    setTimeout(() => {
       console.log('[OrderList] showBillModal:', this.showBillModal, 'billOrder:', this.billOrder);
-    }, 0);
+    // Automatically download the bill PDF when customer views the bill
+    if (this.authService.isCustomer()) {
+      this.downloadBillPDF();
+    }
   }
 
   closeBillModal(): void {
@@ -283,16 +320,166 @@ export class OrderListComponent implements OnInit {
   }
 
   downloadBillPDF(): void {
-    if (!this.billOrder) return;
-    const doc = new jsPDF();
-    doc.setFontSize(16);
-    doc.text('Order Bill', 10, 15);
+    if (!this.billOrder) {
+      console.warn('[OrderList] downloadBillPDF called but billOrder is null');
+      return;
+    }
+    console.log('[OrderList] downloadBillPDF called for billOrder:', this.billOrder);
+    const userStr = localStorage.getItem('user');
+    let user: any = {};
+    if (userStr) {
+      user = JSON.parse(userStr);
+    }
+    // --- Find customer address ---
+    const billOrderWithAddress = this.billOrder as Order & { address?: string };
+    let address = '';
+    if (billOrderWithAddress && billOrderWithAddress.address) {
+      address = billOrderWithAddress.address;
+    } else if (this.billOrder && user && (user.customerId == this.billOrder.customerId || user.id == this.billOrder.customerId)) {
+      address = user.address || this.deliveryAddress || 'N/A';
+    } else if (this.deliveryAddress) {
+      address = this.deliveryAddress;
+    } else {
+      address = 'N/A';
+    }
+    // --- Find branch name ---
+    let branchName = 'N/A';
+    let branchCode = this.billOrder ? this.billOrder.branchCode : undefined;
+    if (!branchCode && this.billOrder && this.billOrder.employeeId) {
+      const employeesStr = localStorage.getItem('employees');
+      let employees: any[] = [];
+      if (employeesStr) {
+        try { employees = JSON.parse(employeesStr); } catch {}
+      }
+      let emp = (this.billOrder && Array.isArray(employees)) ? employees.find(e => (e.employeeId || e.id) == this.billOrder!.employeeId) : undefined;
+      if (!emp && user && this.billOrder && user.employeeId == this.billOrder.employeeId) emp = user;
+      branchCode = emp ? emp.branchCode : undefined;
+    }
+    if (branchCode) {
+      branchName = this.getBranchName(branchCode);
+    }
+    // --- Delivery Charge ---
+    const deliveryCharge = this.billOrder.deliveryCharge != null ? this.billOrder.deliveryCharge : 0;
+    // --- Pizza Name and Toppings (placeholders) ---
+    // TODO: Replace with actual field names from your order object
+    const billOrderWithPizza = this.billOrder as Order & { pizzaName?: string; toppings?: string[] };
+    const pizzaName = billOrderWithPizza.pizzaName || 'Pizza';
+    const toppings = (billOrderWithPizza.toppings && Array.isArray(billOrderWithPizza.toppings)) ? billOrderWithPizza.toppings.join(', ') : 'N/A';
+    // --- PDF Styling ---
+    const doc = new jsPDF('p', 'mm', 'a4');
+    // Header with logo and site name
+    doc.setFillColor(40, 116, 166); // blue
+    doc.rect(0, 0, 210, 40, 'F');
+    // Logo placeholder (draw a circle as a fake logo)
+    doc.setFillColor(255, 255, 255);
+    doc.circle(25, 20, 10, 'F');
+    doc.setTextColor(40, 116, 166);
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text('🍕', 22, 24); // Emoji as logo
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(22);
+    doc.text('Pizza Ordering System', 105, 25, { align: 'center' });
+    doc.setTextColor(40, 40, 40);
+    doc.setFontSize(15);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Order Bill', 105, 48, { align: 'center' });
+    // Main box
+    doc.setDrawColor(40, 116, 166);
+    doc.roundedRect(15, 45, 180, 210, 6, 6);
+    let y = 60;
+    // Customer Details
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text('Customer Details', 25, y);
+    y += 7;
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(12);
-    doc.text(`Order #: ${this.billOrder.orderId}`, 10, 30);
-    doc.text(`Customer ID: ${this.billOrder.customerId}`, 10, 40);
-    doc.text(`Pizza ID: ${this.billOrder.pizzaId}`, 10, 50);
-    doc.text(`Status: ${this.billOrder.orderStatus}`, 10, 60);
-    doc.text(`Total: ₹${this.billOrder.totalPrice}`, 10, 70);
+    doc.text(`Name: ${user.name ?? user.fname ?? 'N/A'}`, 30, y);
+    y += 7;
+    doc.text(`Customer ID: ${this.billOrder.customerId ?? 'N/A'}`, 30, y);
+    y += 7;
+    doc.text(`Address: ${address}`, 30, y);
+    y += 10;
+    // Order Details
+    doc.setFont('helvetica', 'bold');
+    doc.text('Order Details', 25, y);
+    y += 7;
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Order #: ${this.billOrder.orderId ?? 'N/A'}`, 30, y);
+    y += 7;
+    doc.text(`Pizza: ${pizzaName} (Large, Thin Crust)`, 30, y); // Static sample size/crust
+    y += 7;
+    doc.text(`Toppings: ${toppings !== 'N/A' ? toppings : 'Olives, Jalapenos, Extra Cheese'}`, 30, y); // Static sample toppings
+    y += 7;
+    doc.text(`Pizza ID: ${this.billOrder.pizzaId ?? 'N/A'}`, 30, y);
+    y += 7;
+    doc.text(`Status: ${this.billOrder.orderStatus ?? 'N/A'}`, 30, y);
+    y += 7;
+    let orderDate = 'N/A';
+    if (this.billOrder.deliveryDateTime) {
+      const d = new Date(this.billOrder.deliveryDateTime);
+      orderDate = d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+    doc.text(`Order Date: ${orderDate}`, 30, y);
+    y += 7;
+    doc.text(`Branch: ${branchName}`, 30, y);
+    y += 10;
+    // Itemized Bill Table (static sample data)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text('Bill Summary', 25, y);
+    y += 8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(12);
+    // Table header
+    doc.setFillColor(230, 240, 255);
+    doc.rect(30, y, 150, 8, 'F');
+    doc.setTextColor(40, 116, 166);
+    doc.text('Item', 35, y + 6);
+    doc.text('Price', 160, y + 6);
+    doc.setTextColor(40, 40, 40);
+    y += 10;
+    // Pizza row (static sample)
+    doc.text('Margherita Pizza', 35, y);
+    doc.text('₹200', 160, y);
+    y += 7;
+    // Toppings row (static sample)
+    doc.text('Toppings (Olives, Jalapenos, Cheese)', 35, y);
+    doc.text('₹50', 160, y);
+    y += 7;
+    // Delivery row (dynamic)
+    doc.text('Delivery Charge', 35, y);
+    doc.text(`₹${deliveryCharge}`, 160, y);
+    y += 7;
+    // Subtotal row (static sample)
+    doc.setFont('helvetica', 'bold');
+    doc.text('Subtotal', 35, y);
+    doc.text('₹250', 160, y);
+    y += 10;
+    // Total row (dynamic)
+    doc.setFontSize(14);
+    doc.setTextColor(40, 116, 166);
+    doc.text('Total', 35, y);
+    // --- Total formatting ---
+    const total = this.billOrder.totalPrice != null ? this.billOrder.totalPrice : 0;
+    doc.text(`₹${total}`, 160, y);
+    doc.setTextColor(40, 40, 40);
+    y += 15;
+    // Footer with static message and fake signature
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(12);
+    doc.setTextColor(40, 116, 166);
+    doc.text('Thank you for ordering with Pizza Ordering System!', 105, y, { align: 'center' });
+    y += 10;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(120, 120, 120);
+    doc.text('For support: support@pizzaordering.com | +91-12345-67890', 105, y, { align: 'center' });
+    y += 8;
+    doc.setTextColor(180, 180, 180);
+    doc.text('--- This is a computer generated bill ---', 105, y, { align: 'center' });
+    doc.setTextColor(40, 40, 40);
     doc.save(`order-bill-${this.billOrder.orderId}.pdf`);
   }
 
